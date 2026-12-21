@@ -144,6 +144,10 @@ textarea.fi{min-height:100px;resize:vertical;line-height:1.7;}
 .confetti{position:fixed;top:0;pointer-events:none;border-radius:2px;animation:confetti-fall var(--dur) ease-in var(--delay) forwards;}
 @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
 @media print{.bnav,.pa,.hdr-btns{display:none!important;}.mo,.po{position:static!important;background:none!important;backdrop-filter:none!important;}.pc{box-shadow:none!important;max-height:none!important;width:100%!important;max-width:100%!important;border-radius:0!important;}}
+/* Reading Companion additions */
+.bm{flex-wrap:wrap;gap:8px}.bm>div{flex-wrap:wrap}.header{padding:16px 18px}.header-top{flex-wrap:wrap;gap:8px}.hdr-btns{flex-shrink:0}.fi{font-size:16px}.heat-cell{touch-action:manipulation}.book-search-actions{display:flex;gap:7px;align-items:center;margin-bottom:10px}.book-search-actions .search-books{margin:0;flex:1;min-width:0}.book-search-actions button{white-space:nowrap}
+
+.section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}.section-head .vel-title{margin:0}.period-controls{display:flex;gap:4px}.mini-caption{font-size:11px;color:var(--muted);line-height:1.5;margin:6px 0 10px}.mini-stats{display:flex;gap:7px;margin:12px 0}.mini-stats>div{flex:1;min-width:0;text-align:center;background:#f7f3ed;border-radius:8px;padding:9px 3px}.mini-stats small{display:block;color:var(--muted);font-size:10px}.mini-stats strong{font-family:var(--mono);display:block;font-size:16px;font-weight:600;color:var(--ink);margin-top:3px}.heat-grid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:4px;margin-top:8px}.heat-cell{min-width:0;height:25px;border-radius:4px;font-family:var(--mono);font-size:11px;color:#24563b}.unknown{background:#f3eee5!important;border:1px dashed #cfc3b3!important}.zero{background:#e4e5de}.low{background:#c8dfce}.mid{background:#a0c7ad}.high{background:#6fa482;color:#fff}.top{background:#347452;color:#fff}.heat-legend{display:flex;align-items:center;gap:4px;font-size:9px;color:var(--muted);flex-wrap:wrap}.heat-legend span{width:12px;height:12px;border-radius:2px;text-align:center}.search-books{margin-bottom:10px;width:100%;font-size:14px}.book-cover{width:42px;max-height:64px;object-fit:contain;border-radius:3px;margin-right:3px;flex-shrink:0}.book-cover[hidden]{display:none}.pause-heading{color:var(--muted);font-size:12px;margin:8px 0}.paused-card{opacity:.82}.journey-item{padding:9px 0;border-top:1px solid var(--border);font-size:12px}.journey-item strong{font-family:var(--serif)}.reco{background:#f8f4ee;border-radius:8px;padding:10px;margin-bottom:12px;font-size:12px;line-height:1.5}.reading-status{font-size:10px;color:var(--muted);margin:6px 0}.bnav button:focus-visible,.heat-cell:focus-visible{outline:2px solid #2E8B57;outline-offset:2px}
 </style>
 </head>
 <body>
@@ -216,7 +220,7 @@ const QUOTES=["A reader lives a thousand lives before he dies. — G.R.R. Martin
 
 const DATA_VERSION=2;
 
-let D,tab='current',cf='all',yf='all',ms=null,_ml='ko',_mc='humanities',_er=0;
+let D,tab='current',cf='all',yf='all',ms=null,_ml='ko',_mc='humanities',_er=0,searchTerm='',heatPeriod=28,logLimit=80;
 const quote=QUOTES[Math.floor(Math.random()*QUOTES.length)];
 
 function load(){
@@ -307,7 +311,7 @@ function mergeData(local,fresh){
   return local;
 }
 
-function save(){try{D.categories=CATS;localStorage.setItem(SK,JSON.stringify(D));}catch(e){}}
+function save(){try{D.categories=CATS;localStorage.setItem(SK,JSON.stringify(D));return true;}catch(e){alert('저장 공간 오류: 변경사항을 보존하려면 설정에서 JSON 백업을 다운로드하세요.');return false;}}
 
 // Backup: download data as JSON
 function doBackup(){
@@ -333,13 +337,15 @@ function doRestore(){
     reader.onload=function(ev){
       try{
         var imported=JSON.parse(ev.target.result);
-        if(imported.currentlyReading&&imported.completed){
+        if(imported&&['currentlyReading','completed','nextCandidates','readingLog'].every(k=>Array.isArray(imported[k]))){
+          if(!confirm('현재 데이터를 백업 파일로 교체할까요?'))return;
+          imported.ideas=Array.isArray(imported.ideas)?imported.ideas:[];imported.notes=imported.notes&&typeof imported.notes==='object'?imported.notes:{};imported.yearGoal=Number(imported.yearGoal)>0?Number(imported.yearGoal):24;
           D=imported;
           D._v=DATA_VERSION;
-          if(D.categories) CATS=D.categories;
-          save();
+          CATS=D.categories||JSON.parse(JSON.stringify(DEFAULT_CATS));
+          const saved=save();
           closeM();render();
-          alert('복원 완료!');
+          if(saved)alert('복원 완료!');
         }else{
           alert('올바른 백업 파일이 아닙니다.');
         }
@@ -406,12 +412,66 @@ function doDelCat(key,count){
   save();openM('catMgr','');render();
 }
 function uid(){return Math.random().toString(36).slice(2,9);}
-function td(){return new Date().toISOString().split('T')[0];}
-function fd(d){if(!d)return'';const t=new Date(d);return`${t.getFullYear()}.${String(t.getMonth()+1).padStart(2,'0')}.${String(t.getDate()).padStart(2,'0')}`;}
+function dateKey(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function td(){return dateKey(new Date());}
+function shiftDate(s,n){const d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return dateKey(d);}
+function currentYear(){return td().slice(0,4);}
+function years(){return [...new Set(['2025',currentYear(),...D.completed.map(b=>String(b.year)).filter(y=>/^\d{4}$/.test(y))])].sort((a,b)=>b.localeCompare(a));}
+function yearLabel(y){return y==='pre2025'?'2022–2024':y;}
+function logRange(n,bookId){const end=td(),start=shiftDate(end,1-n),logs=D.readingLog.filter(l=>l.date>=start&&l.date<=end&&(!bookId||l.bookId===bookId));return logs.reduce((sum,l)=>sum+Math.max(0,Number(l.pages)||0),0);}
+function earliestLog(){return D.readingLog.reduce((a,l)=>l.date&&l.date<=td()&&(!a||l.date<a)?l.date:a,'');}
+function rangeDays(n,startDate){const first=earliestLog();if(!first)return 0;const start=[shiftDate(td(),1-n),first,startDate||''].sort().pop();return Math.max(0,Math.round((new Date(td()+'T12:00:00')-new Date(start+'T12:00:00'))/864e5)+1);}
+function recentPace(b,n){const days=rangeDays(n,b.startDate);return days?logRange(n,b.id)/days:null;}
+function countReading(){return D.currentlyReading.filter(b=>!b.paused).length;}
+function completedYears(){return [...years(),'pre2025'];}
+function bookSearch(b){return [b.title,b.author].join(' ').toLowerCase().includes(searchTerm.trim().toLowerCase());}
+function attr(v){return esc(String(v||'')).replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function cover(b){if(!b.isbn)return '';const isbn=String(b.isbn).replace(/[^0-9Xx]/g,'');if(!/^(?:[0-9]{9}[0-9Xx]|[0-9]{13})$/.test(isbn))return '';return '<img class="book-cover" loading="lazy" referrerpolicy="no-referrer" alt="" src="https://covers.openlibrary.org/b/isbn/'+isbn+'-M.jpg?default=false" onerror="this.hidden=true">';}
+function isbnField(b){return '<label class="fd"><span class="fl2">ISBN (선택, 표지 자동 표시)</span><input class="fi" id="m-isbn" inputmode="text" value="'+attr(b&&b.isbn)+'" placeholder="ISBN-10 또는 ISBN-13"></label>';}
+function readISBN(b){const raw=gvt('m-isbn').replace(/[\s-]/g,'');if(raw&&!/^(?:[0-9]{9}[0-9Xx]|[0-9]{13})$/.test(raw)){alert('ISBN은 10자리 또는 13자리여야 합니다.');return false;}if(raw)b.isbn=raw;else delete b.isbn;return true;}
+function recordPage(b,np){const delta=np-b.currentPage;if(delta!==0)D.readingLog.unshift({id:uid(),bookId:b.id,bookTitle:b.title,pages:delta,date:td(),totalAfter:np});b.currentPage=np;}
+function finishBook(b,r){recordPage(b,b.totalPages);D.currentlyReading=D.currentlyReading.filter(x=>x.id!==b.id);const done={...b,year:currentYear(),completedDate:td(),rating:r};delete done.paused;D.completed.push(done);showConf();}
+function togglePause(id){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;b.paused=!b.paused;save();render();}
+function reread(id){const b=D.completed.find(x=>x.id===id);if(!b||!confirm('완독 기록을 유지하고 재독을 시작할까요?'))return;const n={...b,id:uid(),currentPage:0,startDate:td(),rereadOf:b.id};delete n.year;delete n.rating;delete n.completedDate;D.currentlyReading.push(n);save();closeM();sw('current');}
+function updateSearch(v){searchTerm=v;render();}
+function setGoal(){const n=Number(gv('m-goal'));if(!Number.isInteger(n)||n<1||n>999){alert('1~999 사이의 권수를 입력하세요.');return;}D.yearGoal=n;save();closeM();render();}
+function setPeriod(n){heatPeriod=n;render();}
+function showMoreLog(){logLimit+=80;render();}
+function promptReport(){const y=currentYear(),c=D.completed.filter(b=>b.year===y),p=c.reduce((a,b)=>a+(Number(b.totalPages)||0),0);return ['나의 독서 이력을 바탕으로 독서 습관, 지적 관심사 변화, 다음 독서 방향을 분석해줘. 읽지 않은 책이나 날짜는 추정하지 말고, 주어진 데이터의 한계를 밝혀줘.','기준일: '+td(),'완독 '+D.completed.length+'권 / '+y+'년 '+c.length+'권 ('+p+'p, 완독 도서 분량)','최근 28일 보존 로그: '+logRange(28)+'p','읽는 중:',...D.currentlyReading.map(b=>'- '+b.title+' · '+b.currentPage+'/'+b.totalPages+'p'+(b.paused?' (일시중단)':'')),'완독:',...D.completed.map(b=>'- '+b.year+' | '+b.title+' | '+(b.author||'')+' | '+(b.rating||'미평가')+' | '+((CATS[b.category]||{}).short||b.category)),'후보:',...D.nextCandidates.map(b=>'- '+b.title+' | '+(b.author||''))].join('\n');}
+async function copyReport(){const t=promptReport();try{await navigator.clipboard.writeText(t);alert('독서 분석용 텍스트를 복사했습니다. ChatGPT에 붙여넣으세요.');}catch(e){openM('report');}}
+function libraryBooks(){return [...D.currentlyReading,...D.completed,...D.nextCandidates];}
+function relatedBooks(b){const all=libraryBooks(),manual=all.filter(x=>x.id!==b.id&&((b.relatedIds||[]).includes(x.id)||(x.relatedIds||[]).includes(b.id)));const auto=all.filter(x=>x.id!==b.id&&!manual.includes(x)&&x.category===b.category).sort((a,z)=>(z.rating||0)-(a.rating||0)).slice(0,Math.max(0,5-manual.length));return [...manual,...auto];}
+function saveLinks(id){const b=libraryBooks().find(x=>x.id===id);if(!b)return;b.relatedIds=[...document.querySelectorAll('#link-options input:checked')].map(x=>x.value);save();closeM();render();}
+function linkForm(id){const b=libraryBooks().find(x=>x.id===id);if(!b)return '';return '<div class="mt">연결 도서 · '+esc(b.title)+'</div><p class="mini-caption">관련 있다고 생각하는 책을 직접 선택하세요.</p><div id="link-options" style="max-height:42vh;overflow:auto">'+libraryBooks().filter(x=>x.id!==id).map(x=>'<label style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);font-size:12px"><input type="checkbox" style="-webkit-appearance:auto;appearance:auto;width:18px;height:18px;flex-shrink:0" value="'+attr(x.id)+'" '+((b.relatedIds||[]).includes(x.id)?'checked':'')+'>'+esc(x.title)+'</label>').join('')+'</div><div class="br"><button class="btn bp2 bs" onclick="saveLinks(&quot;'+attr(b.id)+'&quot;)">저장</button></div>';}
+
+function candidateRank(){const rated=D.completed.filter(b=>b.rating>0);return D.nextCandidates.map((b,i)=>{const same=rated.filter(x=>x.category===b.category);const avg=same.length?same.reduce((a,x)=>a+x.rating,0)/same.length:0;return {b,i,avg,count:same.length,score:same.length?avg:0};}).sort((a,b)=>b.score-a.score||a.i-b.i);}
+function renderSearch(){return '<form class="book-search-actions" onsubmit="event.preventDefault();updateSearch(gv(&quot;book-search&quot;))"><input type="search" id="book-search" class="fi search-books" placeholder="제목 또는 저자 검색" value="'+attr(searchTerm)+'"><button class="btn bo bs" type="submit">검색</button></form>';}
+function fmtN(n){return Number(n).toLocaleString('ko-KR');}
+function renderActivity(){
+ const n=heatPeriod,first=earliestLog(),start=shiftDate(td(),1-n),byDay={};
+ D.readingLog.forEach(l=>{if(l.date>=start&&l.date<=td())byDay[l.date]=(byDay[l.date]||0)+Math.max(0,Number(l.pages)||0);});
+ let active=0,known=0,pg=0;const cells=[];
+ for(let i=0;i<n;i++){const day=shiftDate(start,i),p=byDay[day]||0,observed=!!first&&day>=first;if(observed){known++;if(p>0)active++;pg+=p;}const level=!observed?'unknown':p===0?'zero':p<=5?'low':p<=10?'mid':p<=20?'high':'top';cells.push('<button type="button" class="heat-cell '+level+'" title="'+day+' · '+(observed?p+'p':'기록 없음')+'" aria-label="'+day+' '+(observed?p+'페이지':'기록 없음')+'" onclick="gel(&quot;heat-detail&quot;).textContent=this.title">'+(n<=28&&observed&&p?p:'')+'</button>');}
+ let out='<div class="vel-card"><div class="section-head"><div class="vel-title">독서 캘린더</div><div class="period-controls">'+[28,84].map(x=>'<button class="ch '+(n===x?'on':'off')+'" onclick="setPeriod('+x+')">'+(x/7)+'주</button>').join('')+'</div></div>';
+ out+='<p class="mini-caption">'+start+' – '+td()+'</p><div class="heat-grid" style="grid-template-columns:repeat('+n/7+',minmax(0,1fr))">'+cells.join('')+'</div>';
+ out+='<p id="heat-detail" class="mini-caption">날짜를 누르면 기록을 확인할 수 있습니다.</p><div class="heat-legend"><span class="unknown">?</span> 기록 범위 밖 <span class="zero"></span> 0p <span class="low"></span><span class="mid"></span><span class="high"></span><span class="top"></span> 많음</div>';
+ out+='<div class="mini-stats"><div><small>기록 페이지</small><strong>'+fmtN(pg)+'p</strong></div><div><small>독서한 날</small><strong>'+active+'/'+known+'일</strong></div><div><small>일평균</small><strong>'+(known?(pg/known).toFixed(1):'—')+'p</strong></div></div>';
+ out+='<p class="mini-caption">'+(known?('기록 보존 범위 기준 실천율 '+Math.round(active/known*100)+'%. 최초 보존일의 기록은 일부일 수 있습니다.'):'아직 독서 기록이 없습니다.')+'</p></div>';return out;
+}
+function renderVelocity(){
+ const y=currentYear(),c=D.completed.filter(b=>b.year===y),p=c.reduce((a,b)=>a+(Number(b.totalPages)||0),0),yr=completedYears(),vals=yr.map(k=>{const list=D.completed.filter(b=>b.year===k);return {k,n:list.length,p:list.reduce((a,b)=>a+(Number(b.totalPages)||0),0),en:list.filter(b=>b.language==='en').length};}),max=Math.max(1,...vals.map(v=>v.k==='pre2025'?v.p/3:v.p));
+ let h=renderActivity()+'<div class="vel-card"><div class="vel-title">'+y+'년 완독 현황</div><div class="mini-stats"><div><small>완독 도서</small><strong>'+c.length+'권</strong></div><div><small>완독 도서 분량</small><strong>'+fmtN(p)+'p</strong></div><div><small>영어 원서</small><strong>'+c.filter(b=>b.language==='en').length+'권</strong></div></div><p class="mini-caption">도서 전체 분량 합계이며 실제 해당 연도에 읽은 페이지와는 다를 수 있습니다.</p>';
+ vals.forEach(v=>{const val=v.k==='pre2025'?Math.round(v.p/3):v.p;h+='<div class="vel-row"><span class="vel-year">'+yearLabel(v.k)+'</span><span class="vel-val">'+v.n+'권 · '+fmtN(val)+'p'+(v.k==='pre2025'?' (연평균)':'')+'</span></div><div class="vel-bar-track"><div class="vel-bar-fill" style="width:'+val/max*100+'%;background:'+(v.k===y?'#2E8B57':'#A58C74')+'"></div></div>';});h+='</div>';
+ const months=Array(12).fill(0),first=earliestLog();D.readingLog.filter(l=>l.date.startsWith(y)).forEach(l=>months[Number(l.date.slice(5,7))-1]+=Math.max(0,Number(l.pages)||0));const peak=Math.max(1,...months);
+ h+='<div class="vel-card"><div class="vel-title">'+y+'년 월별 기록 페이지</div><div class="vel-monthly">'+months.map((p,i)=>{const month=y+'-'+String(i+1).padStart(2,'0'),known=first&&month>=first.slice(0,7)&&month<=td().slice(0,7);return '<div class="vel-month">'+(i+1)+'월<div class="vel-month-bar"><div class="vel-month-fill" style="height:'+(known?p/peak*100:0)+'%;background:#508F71"></div></div><div>'+ (known?p:'—')+'</div></div>';}).join('')+'</div><p class="mini-caption">— 보존 기록 범위 밖 · 최초 보존월은 일부 기록일 수 있음</p></div>';
+ h+='<div class="vel-card"><div class="vel-title">최근 독서 속도</div><div class="mini-stats">'+[7,30].map(n=>{const d=rangeDays(n);return '<div><small>'+n+'일 ('+d+'일 기록범위)</small><strong>'+(d?(logRange(n)/d).toFixed(1):'—')+'p/d</strong></div>';}).join('')+'</div><button class="btn bo bs" onclick="copyReport()">독서 분석용 텍스트 복사</button><p class="mini-caption">복사한 텍스트를 ChatGPT에 붙여넣어 분석할 수 있습니다. 자동 AI 연동은 아닙니다.</p></div>';return h;
+}
+
+function fd(d){if(!d)return'';const t=new Date(d+'T12:00:00');return`${t.getFullYear()}.${String(t.getMonth()+1).padStart(2,'0')}.${String(t.getDate()).padStart(2,'0')}`;}
 function pct(c,t){return Math.round((c/t)*100);}
 function ss(n){return'★'.repeat(n)+'☆'.repeat(5-n);}
 function db(a,b){return Math.max(1,Math.round((new Date(b)-new Date(a))/864e5));}
-function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML;}
+function esc(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML.replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function gv(id){var e=document.getElementById(id);return e?e.value:'';}
 function gvt(id){var v=gv(id);return v?v.trim():'';}
 function gel(id){return document.getElementById(id);}
@@ -428,7 +488,7 @@ function allBooks(){return[...D.currentlyReading,...D.completed];}
 function render(){
   const app=document.getElementById('app');
   const cr=D.currentlyReading,comp=D.completed,next=D.nextCandidates,log=D.readingLog,notes=D.notes||{},ideas=D.ideas||[];
-  const c26=comp.filter(b=>b.year==='2026'),tot=comp.length;
+  const y=currentYear(),c26=comp.filter(b=>b.year===y),tot=comp.length;
   const gp=Math.min(100,Math.round((c26.length/D.yearGoal)*100));
   const tp=log.filter(l=>l.date===td()).reduce((s,l)=>s+Math.max(0,l.pages),0);
   const ld=[...new Set(log.map(l=>l.date))].sort().reverse();
@@ -436,66 +496,74 @@ function render(){
   const cc={};Object.keys(CATS).forEach(k=>{cc[k]=comp.filter(b=>b.category===k).length;});
 
   let h=`<div class="header"><div class="header-top"><div><h1>📖 Reading Tracker</h1><div class="sub">2022~ · Dr. Lee Keon-Joo · ${fd(td())}</div></div><div class="hdr-btns"><button onclick="openM('addBook')">+ 새 책</button><button onclick="showPrint()">📋 출력</button><button onclick="openM('settings')">⚙️</button></div></div>`;
-  h+=`<div class="quote"><p>${esc(quote)}</p></div>`;
+  
   h+=`<div class="sgrid">`;
-  [{l:'읽는 중',v:cr.length,u:'권',c:'#3D7EC7'},{l:'2026 완독',v:c26.length,u:'/'+D.yearGoal,c:'#2E8B57'},{l:'전체 완독',v:tot,u:'권',c:'#C27028'}].forEach(s=>{h+=`<div class="sc"><div class="sl">${s.l}</div><div class="sv" style="color:${s.c}">${s.v}<span class="su">${s.u}</span></div></div>`;});
-  h+=`</div><div class="goal-row"><div class="goal-bw"><div class="goal-lb"><span>2026 목표</span><span>${gp}%</span></div><div class="goal-tr"><div class="goal-fl" style="width:${gp}%"></div></div></div><div class="tbox"><div class="tl">오늘</div><div class="tv" style="color:${tp>=15?'#2E8B57':'var(--ink)'}">${tp}<span class="su">p</span></div></div></div>`;
+  [{l:'읽는 중',v:countReading(),u:'권',c:'#3D7EC7'},{l:y+' 완독',v:c26.length,u:'/'+D.yearGoal,c:'#2E8B57'},{l:'전체 완독',v:tot,u:'권',c:'#C27028'}].forEach(s=>{h+=`<div class="sc"><div class="sl">${s.l}</div><div class="sv" style="color:${s.c}">${s.v}<span class="su">${s.u}</span></div></div>`;});
+  h+=`</div><div class="goal-row"><div class="goal-bw"><div class="goal-lb"><span>${y} 목표</span><span>${gp}%</span></div><div class="goal-tr"><div class="goal-fl" style="width:${gp}%"></div></div></div><div class="tbox"><div class="tl">오늘</div><div class="tv" style="color:${tp>=15?'#2E8B57':'var(--ink)'}">${tp}<span class="su">p</span></div></div></div>`;
   h+=`<div class="cbar">`;Object.entries(CATS).forEach(([k,v])=>{const w=((cc[k]||0)/Math.max(tot,1))*100;if(w>0)h+=`<div style="width:${w}%;background:${v.color}"></div>`;});
   h+=`</div></div>`;
 
   // Bottom Nav
-  const navs=[{k:'current',i:'📚',l:'읽는 중'},{k:'done',i:'✓',l:'완독'},{k:'next',i:'📋',l:'다음'},{k:'category',i:'🏷',l:'분야'},{k:'velocity',i:'📊',l:'속도'},{k:'ideas',i:'💡',l:'아이디어'},{k:'log',i:'📝',l:'기록'}];
+  const navs=[{k:'current',i:'📚',l:'읽는 중'},{k:'done',i:'✓',l:'완독'},{k:'next',i:'📋',l:'다음'},{k:'category',i:'🏷',l:'분야'},{k:'velocity',i:'📊',l:'통계'},{k:'ideas',i:'💡',l:'아이디어'},{k:'log',i:'📝',l:'기록'}];
   h+=`<div class="bnav">`;navs.forEach(n=>{h+=`<button class="nb ${tab===n.k?'on':''}" onclick="sw('${n.k}')"><span class="ni">${n.i}</span>${n.l}</button>`;});h+=`</div>`;
 
   h+=`<div class="content">`;
 
   // ════ CURRENT ════
   if(tab==='current'){
-    cr.forEach(bk=>{
+    [...cr].sort((a,b)=>Number(!!a.paused)-Number(!!b.paused)).forEach(bk=>{
       const p=pct(bk.currentPage,bk.totalPages),col=(CATS[bk.category]||{}).color||'#8B5E3C';
-      const days=db(bk.startDate,td()),ppd=(bk.currentPage/days).toFixed(1),rem=bk.totalPages-bk.currentPage,est=parseFloat(ppd)>0?Math.ceil(rem/parseFloat(ppd)):999;
-      h+=`<div class="bc"><div class="ba" style="background:${col}"></div><div class="bi"><div class="rw">${rSVG(p,col)}<div class="rp" style="color:${col}">${p}%</div></div><div style="flex:1;min-width:0">`;
-      h+=`<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${lt(bk.language)}<div class="bt">${esc(bk.title)}</div></div>`;
+      const days=db(bk.startDate,td()),p7=recentPace(bk,7),p30=recentPace(bk,30),pace=(p7>0?p7:p30>0?p30:null),rem=bk.totalPages-bk.currentPage,est=pace?Math.ceil(rem/pace):null;
+      h+=`<div class="bc ${bk.paused?'paused-card':''}"><div class="ba" style="background:${col}"></div><div class="bi"><div class="rw">${rSVG(p,col)}<div class="rp" style="color:${col}">${p}%</div></div><div style="flex:1;min-width:0">`;
+      h+=`<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${cover(bk)}${lt(bk.language)}<div class="bt">${esc(bk.title)}</div></div>`;
       h+=`<div style="display:flex;align-items:center;gap:6px;margin-top:2px"><span class="bau">${esc(bk.author)}</span>${cbg(bk.category,1)}</div>`;
       h+=`<div class="bp">${bk.currentPage} <span class="dm">/ ${bk.totalPages}p</span></div>`;
-      h+=`<div class="pbs">`;[1,5,10,20].forEach(n=>{h+=`<button class="pb" onclick="addP('${bk.id}',${n})">+${n}p</button>`;});
+      if(bk.paused){h+=`<div class="reading-status">일시 중단 · 페이지 기록 보존</div><button class="pb" onclick="togglePause('${bk.id}')">읽기 재개</button>`;}else{h+=`<div class="pbs">`;[1,5,10,20].forEach(n=>{h+=`<button class="pb" onclick="addP('${bk.id}',${n})">+${n}p</button>`;});
       h+=`<button class="pb" onclick="openM('updPg','${bk.id}')">직접입력</button>`;
       h+=`<button class="pb" style="border-color:${col}30;background:${col}0a;color:${col};font-family:var(--sans);font-weight:500" onclick="openM('complete','${bk.id}')">완독 ✓</button></div>`;
-      h+=`<div class="pr"><div><span class="pl">일평균</span><span class="pv">${ppd}p/d</span></div><div><span class="pl">예상 완독</span><span class="pv" style="color:${est<=30?'#2E8B57':'#C27028'}">${est>365?'∞':est+'일 후'}</span></div><div><span class="pl">기간</span><span class="pv">${days}일</span></div></div>`;
+      h+=`<div class="pr"><div><span class="pl">최근 7일</span><span class="pv">${p7===null?'—':p7.toFixed(1)}p/d</span></div><div><span class="pl">최근 30일</span><span class="pv">${p30===null?'—':p30.toFixed(1)}p/d</span></div><div><span class="pl">예상 완독</span><span class="pv" style="color:${est!==null&&est<=30?'#2E8B57':'#C27028'}">${est===null?'—':est+'일 후'}</span></div></div><div class="reading-status">남은 ${rem}p · 시작 후 ${days}일 · ${p7>0?'7일':p30>0?'30일':'최근'} 보존 기록 기준</div>`;}
       h+=`</div></div>`;
-      h+=`<div class="bm"><span class="bd">시작 ${fd(bk.startDate)}</span><div style="display:flex;gap:10px"><button class="nbtn" onclick="openM('note','${bk.id}')">📝 메모</button><button class="nbtn" onclick="openM('addIdea','${bk.id}')">💡 아이디어</button><button class="nbtn" onclick="openM('editCur','${bk.id}')">✏️ 수정</button></div></div></div>`;
+      h+=`<div class="bm"><span class="bd">시작 ${fd(bk.startDate)}</span><div style="display:flex;gap:10px"><button class="nbtn" onclick="openM('note','${bk.id}')">📝 메모</button><button class="nbtn" onclick="togglePause('${bk.id}')">${bk.paused?'재개':'중단'}</button><button class="nbtn" onclick="openM('addIdea','${bk.id}')">💡 아이디어</button><button class="nbtn" onclick="openM('editCur','${bk.id}')">✏️ 수정</button></div></div></div>`;
     });
     if(!cr.length)h+=`<div class="empty"><div class="empty-icon">📖</div><p>읽고 있는 책이 없습니다</p><button class="btn bp2 bs" style="margin-top:12px" onclick="openM('addBook')">+ 새 책</button></div>`;
   }
 
   // ════ DONE ════
   if(tab==='done'){
+    h+=renderSearch();
     h+=`<div class="fl"><span class="fll">연도</span>`;
-    ['all','2026','2025','pre2025'].forEach(y=>{h+=`<button class="ch ${yf===y?'on':'off'}" onclick="setYF('${y}')">${y==='all'?'전체':y==='pre2025'?'2022-2024':y}</button>`;});
+    ['all',...completedYears()].forEach(y=>{h+=`<button class="ch ${yf===y?'on':'off'}" onclick="setYF('${y}')">${y==='all'?'전체':y==='pre2025'?'2022-2024':y}</button>`;});
     h+=`<span class="fll" style="margin-left:6px">분야</span><button class="ch ${cf==='all'?'on':'off'}" onclick="setCF('all')">전체</button>`;
     Object.entries(CATS).forEach(([k,v])=>{h+=`<button class="ch ${cf===k?'on':'off'}" onclick="setCF('${k}')">${v.emoji}</button>`;});
     h+=`</div>`;
-    const fl=comp.filter(b=>(cf==='all'||b.category===cf)&&(yf==='all'||b.year===yf));
+    const fl=comp.filter(b=>bookSearch(b)&&(cf==='all'||b.category===cf)&&(yf==='all'||b.year===yf));
     h+=`<div style="font-size:11px;color:var(--muted);font-family:var(--mono);margin-bottom:8px">${fl.length}권</div>`;
     fl.forEach(bk=>{
-      h+=`<div class="di"><div class="db" style="background:${((CATS[bk.category]||{}).color||'#999')}50"></div><div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${lt(bk.language)}<span style="font-family:var(--serif);font-weight:600;color:var(--ink);font-size:13px">${esc(bk.title)}</span>${cbg(bk.category,1)}</div><div style="display:flex;align-items:center;gap:8px;margin-top:3px"><span style="font-size:11px;color:var(--muted);font-family:var(--mono)">${bk.year==='pre2025'?'2022-2024':bk.year}</span>${bk.author?`<span style="font-size:11px;color:#b5a999">${esc(bk.author)}</span>`:''}<span class="ds" onclick="openM('rate','${bk.id}')">${bk.rating?ss(bk.rating):'평가'}</span></div></div><button style="padding:4px 8px;color:var(--muted);font-size:12px" onclick="openM('editDone','${bk.id}')">✏️</button></div>`;
+      h+=`<div class="di">${cover(bk)}<div class="db" style="background:${((CATS[bk.category]||{}).color||'#999')}50"></div><div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${lt(bk.language)}<span style="font-family:var(--serif);font-weight:600;color:var(--ink);font-size:13px">${esc(bk.title)}</span>${cbg(bk.category,1)}</div><div style="display:flex;align-items:center;gap:8px;margin-top:3px"><span style="font-size:11px;color:var(--muted);font-family:var(--mono)">${bk.year==='pre2025'?'2022-2024':bk.year}</span>${bk.author?`<span style="font-size:11px;color:#b5a999">${esc(bk.author)}</span>`:''}<span class="ds" onclick="openM('rate','${bk.id}')">${bk.rating?ss(bk.rating):'평가'}</span></div></div><button style="padding:4px 8px;color:var(--muted);font-size:12px" onclick="openM('editDone','${bk.id}')">✏️</button></div>`;
     });
   }
 
   // ════ NEXT ════
   if(tab==='next'){
+    h+=renderSearch();
+    const ranked=candidateRank();if(ranked.length&&ranked[0].count){const r=ranked[0];h+=`<div class="reco"><strong>독서 취향 기반 추천: ${esc(r.b.title)}</strong><br><span>같은 분야의 평가 도서 ${r.count}권 · 평균 ${r.avg.toFixed(1)}/5점. 분야별 평점 기반 제안입니다.</span><button class="pb" style="margin-top:5px" onclick="openM('startCand','${r.b.id}')">읽기 시작</button></div>`;}
     h+=`<div class="pkb"><p style="font-family:var(--serif);font-size:13px;color:var(--ink2);margin-bottom:10px">🎲 다음 책을 운명에 맡겨보세요</p><button style="padding:8px 24px;border-radius:8px;background:var(--ink);color:#faf6f0;font-size:13px;font-weight:500" onclick="spin()">랜덤 추천!</button><div id="pkr"></div></div>`;
     h+=`<div class="fl"><button class="ch ${cf==='all'?'on':'off'}" onclick="setCF('all')">전체</button>`;
     Object.entries(CATS).forEach(([k,v])=>{h+=`<button class="ch ${cf===k?'on':'off'}" onclick="setCF('${k}')">${v.emoji} ${v.short}</button>`;});h+=`</div>`;
-    const fl=cf==='all'?next:next.filter(c=>c.category===cf);
+    const fl=next.filter(c=>bookSearch(c)&&(cf==='all'||c.category===cf));
     fl.forEach((c,i)=>{
-      h+=`<div class="ni2"><span class="nn">${i+1}</span><div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${lt(c.language)}<span style="font-family:var(--serif);color:var(--ink);font-size:13px">${esc(c.title)}</span>${cbg(c.category,1)}</div>${c.author?`<div style="font-size:11px;color:#b5a999;margin-top:1px">${esc(c.author)}</div>`:''}</div><button style="padding:4px 6px;color:var(--muted);font-size:11px" onclick="openM('editCand','${c.id}')">✏️</button><button style="padding:4px 11px;border-radius:6px;border:1px solid #ddd4c8;font-size:11px;color:var(--ink2)" onclick="openM('startCand','${c.id}')">시작→</button><button style="padding:4px 6px;color:#c5b9aa;font-size:13px" onclick="rmCand('${c.id}')">✕</button></div>`;
+      h+=`<div class="ni2">${cover(c)}<span class="nn">${i+1}</span><div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${lt(c.language)}<span style="font-family:var(--serif);color:var(--ink);font-size:13px">${esc(c.title)}</span>${cbg(c.category,1)}</div>${c.author?`<div style="font-size:11px;color:#b5a999;margin-top:1px">${esc(c.author)}</div>`:''}</div><button style="padding:4px 6px;color:var(--muted);font-size:11px" onclick="openM('editCand','${c.id}')">✏️</button><button style="padding:4px 11px;border-radius:6px;border:1px solid #ddd4c8;font-size:11px;color:var(--ink2)" onclick="openM('startCand','${c.id}')">시작→</button><button style="padding:4px 6px;color:#c5b9aa;font-size:13px" onclick="rmCand('${c.id}')">✕</button></div>`;
     });
     h+=`<div style="margin-top:10px"><button class="btn bo bs" onclick="openM('addCand')">+ 후보 추가</button></div>`;
   }
 
   // ════ CATEGORY ════
   if(tab==='category'){
+    h+=`<div class="vel-card"><div class="vel-title">관심사 변화 · 연도별 완독</div>`;
+    completedYears().forEach(y=>{const list=comp.filter(b=>b.year===y);if(!list.length)return;h+=`<div class="journey-item"><strong>${yearLabel(y)} · ${list.length}권</strong><div class="cbar" style="height:9px">${Object.entries(CATS).map(([k,v])=>{const n=list.filter(b=>b.category===k).length;return n?`<div style="width:${n/list.length*100}%;background:${v.color}" title="${attr(v.short)} ${n}권"></div>`:'';}).join('')}</div><p class="mini-caption">${Object.entries(CATS).map(([k,v])=>{const n=list.filter(b=>b.category===k).length;return n?esc(v.short)+' '+n+'권':'';}).filter(Boolean).join(' · ')}</p></div>`;});
+    h+=`</div><div class="vel-card"><div class="vel-title">지금 읽는 책과 연결되는 도서</div>`;
+    cr.forEach(b=>{const items=relatedBooks(b);h+=`<div class="journey-item"><strong>${esc(b.title)}</strong><p class="mini-caption">${items.length?items.map(x=>esc(x.title)+(comp.includes(x)?' ✓':next.includes(x)?' · 후보':' · 읽는 중')).join(' → '):'같은 분야의 다른 도서가 없습니다.'}</p></div>`;});
+    h+=`<p class="mini-caption">직접 연결한 책을 먼저 표시하고, 같은 분야의 고평점 책을 이어 표시합니다. 도서 수정 화면에서 직접 연결할 수 있습니다.</p></div>`;
     Object.entries(CATS).forEach(([k,v])=>{
       const cd=comp.filter(b=>b.category===k),rd=cr.filter(b=>b.category===k),nd=next.filter(b=>b.category===k);
       h+=`<div class="cs"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:9px"><span style="font-size:14.5px;font-weight:600;color:${v.color};font-family:var(--serif)">${v.label}</span><span style="font-family:var(--mono);font-size:12px;color:var(--muted)">${cd.length+rd.length}권</span></div>`;
@@ -507,67 +575,7 @@ function render(){
   }
 
   // ════ VELOCITY ════
-  if(tab==='velocity'){
-    h+=`<div class="vel-card"><div class="vel-title">📊 Reading Velocity</div>`;
-    // Pages by year
-    const yearPages={};
-    comp.forEach(b=>{const y=b.year==='pre2025'?'2022-2024':b.year;yearPages[y]=(yearPages[y]||0)+(b.totalPages||300);});
-    // 2026: add currently reading progress
-    const cur26pages=cr.reduce((s,b)=>s+b.currentPage,0);
-    yearPages['2026']=(yearPages['2026']||0)+cur26pages;
-    // Projected 2026
-    const dayOfYear=Math.round((new Date()-new Date('2026-01-01'))/864e5);
-    const proj26=dayOfYear>0?Math.round(yearPages['2026']/dayOfYear*365):0;
-    // Per-year average for 2022-2024 (3 years)
-    const pre25total=yearPages['2022-2024']||0;
-    const pre25avg=Math.round(pre25total/3);
-    const maxP=Math.max(pre25total,yearPages['2025']||0,yearPages['2026']||0,proj26,1);
-
-    // 2022-2024 total + per-year
-    h+=`<div class="vel-row"><span class="vel-year">2022-2024</span><span class="vel-val" style="color:#8B5E3C">${pre25total.toLocaleString()}p <span style="font-size:10px;color:var(--muted)">(3년 합계, 연평균 ${pre25avg.toLocaleString()}p)</span></span></div>`;
-    h+=`<div class="vel-bar-track"><div class="vel-bar-fill" style="width:${(pre25total/maxP*100)}%;background:#8B5E3C"></div></div>`;
-    ['2025','2026'].forEach(y=>{
-      const p=yearPages[y]||0;
-      const col=y==='2026'?'#2E8B57':'#3D7EC7';
-      h+=`<div class="vel-row"><span class="vel-year">${y}</span><span class="vel-val" style="color:${col}">${p.toLocaleString()}p</span></div>`;
-      h+=`<div class="vel-bar-track"><div class="vel-bar-fill" style="width:${(p/maxP*100)}%;background:${col}"></div></div>`;
-    });
-    if(proj26>0){
-      h+=`<div class="vel-row" style="border:none;margin-top:4px"><span class="vel-year" style="color:var(--muted)">2026 예상</span><span class="vel-val" style="color:#2E8B57">${proj26.toLocaleString()}p</span></div>`;
-    }
-
-    // Pages/day stats
-    const ppd7=log.filter(l=>{const d=new Date(l.date),a=new Date();a.setDate(a.getDate()-7);return d>=a;}).reduce((s,l)=>s+Math.max(0,l.pages),0);
-    const ppd30=log.filter(l=>{const d=new Date(l.date),a=new Date();a.setDate(a.getDate()-30);return d>=a;}).reduce((s,l)=>s+Math.max(0,l.pages),0);
-    h+=`<div style="margin-top:16px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center">`;
-    [{l:'7일 평균',v:Math.round(ppd7/7)},{l:'30일 평균',v:Math.round(ppd30/30)},{l:'오늘',v:tp}].forEach(s=>{
-      h+=`<div style="background:#faf6f0;border-radius:8px;padding:8px"><div style="font-size:9px;color:var(--muted);font-family:var(--mono)">${s.l}</div><div style="font-size:18px;font-weight:600;font-family:var(--serif);color:var(--ink)">${s.v}<span style="font-size:10px;color:var(--muted)">p/d</span></div></div>`;
-    });
-    h+=`</div>`;
-
-    // Monthly breakdown for 2026 (from log)
-    h+=`<div style="margin-top:16px;font-size:11px;color:var(--muted);font-family:var(--mono);margin-bottom:6px">2026 월별 페이지</div>`;
-    const monthly=Array(12).fill(0);
-    log.filter(l=>l.date.startsWith('2026')).forEach(l=>{const m=parseInt(l.date.split('-')[1])-1;monthly[m]+=Math.max(0,l.pages);});
-    // also count completed book pages for months with no log
-    const maxM=Math.max(...monthly,1);
-    h+=`<div class="vel-monthly">`;
-    ['1','2','3','4','5','6','7','8','9','10','11','12'].forEach((m,i)=>{
-      const pctH=monthly[i]/maxM*100;
-      h+=`<div class="vel-month">${m}월<div class="vel-month-bar"><div class="vel-month-fill" style="height:${Math.max(pctH,2)}%;background:${i<new Date().getMonth()?'#2E8B57':'#e8dfd4'}"></div></div><div style="margin-top:2px">${monthly[i]||''}</div></div>`;
-    });
-    h+=`</div>`;
-
-    // Books/year
-    h+=`<div style="margin-top:16px;font-size:11px;color:var(--muted);font-family:var(--mono);margin-bottom:6px">연도별 완독 권수</div>`;
-    const ybk={'2022-2024':comp.filter(b=>b.year==='pre2025').length,'2025':comp.filter(b=>b.year==='2025').length,'2026':c26.length};
-    const maxBk=Math.max(...Object.values(ybk),1);
-    Object.entries(ybk).forEach(([y,n])=>{
-      const extra=y==='2022-2024'?` <span style="font-size:10px;color:var(--muted)">(연평균 ${(n/3).toFixed(1)})</span>`:'';
-      h+=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span style="font-family:var(--mono);font-size:12px;color:var(--ink2);width:60px">${y}</span><div style="flex:1;height:6px;background:#e8dfd4;border-radius:3px;overflow:hidden"><div style="height:100%;width:${n/maxBk*100}%;background:#8B5E3C;border-radius:3px"></div></div><span style="font-family:var(--mono);font-size:12px;color:var(--ink)">${n}권${extra}</span></div>`;
-    });
-    h+=`</div>`;
-  }
+  if(tab==='velocity')h+=renderVelocity();
 
   // ════ IDEAS ════
   if(tab==='ideas'){
@@ -589,7 +597,8 @@ function render(){
   // ════ LOG ════
   if(tab==='log'){
     if(!log.length)h+=`<div class="empty"><div class="empty-icon">📝</div><p>아직 기록이 없습니다</p><p style="font-size:11px">페이지를 업데이트하면 자동 기록됩니다</p></div>`;
-    else log.slice(0,80).forEach(l=>{h+=`<div class="lr"><span style="font-family:var(--mono);font-size:10px;color:#c5b9aa;width:68px;flex-shrink:0">${fd(l.date)}</span><span style="flex:1;font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.bookTitle)}</span><span style="font-family:var(--mono);font-size:12px;font-weight:500;color:${l.pages>0?'#2E8B57':'#c75050'}">${l.pages>0?'+':''}${l.pages}p</span><span style="font-family:var(--mono);font-size:10px;color:#c5b9aa">${l.totalAfter}p</span></div>`;});
+    else log.slice(0,logLimit).forEach(l=>{h+=`<div class="lr"><span style="font-family:var(--mono);font-size:10px;color:#c5b9aa;width:68px;flex-shrink:0">${fd(l.date)}</span><span style="flex:1;font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.bookTitle)}</span><span style="font-family:var(--mono);font-size:12px;font-weight:500;color:${l.pages>0?'#2E8B57':'#c75050'}">${l.pages>0?'+':''}${l.pages}p</span><span style="font-family:var(--mono);font-size:10px;color:#c5b9aa">${l.totalAfter}p</span></div>`;});
+    if(log.length>logLimit)h+=`<button class="btn bo" style="width:100%;margin-top:10px" onclick="showMoreLog()">더 보기 · ${Math.min(logLimit,log.length)}/${log.length}건</button>`;
   }
 
   h+=`</div>`;
@@ -601,16 +610,14 @@ function render(){
 // ═══════════════════════════════════════
 // ACTIONS
 // ═══════════════════════════════════════
-function sw(t){tab=t;cf='all';yf='all';render();window.scrollTo(0,0);}
+function sw(t){tab=t;cf='all';yf='all';searchTerm='';logLimit=80;render();window.scrollTo(0,0);}
 function setCF(f){cf=f;render();}
 function setYF(f){yf=f;render();}
 
 function addP(id,n){
-  const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;
-  const np=Math.min(b.currentPage+n,b.totalPages);
-  D.readingLog=[{id:uid(),bookId:id,bookTitle:b.title,pages:np-b.currentPage,date:td(),totalAfter:np},...D.readingLog].slice(0,300);
-  b.currentPage=np;
-  if(np>=b.totalPages){D.currentlyReading=D.currentlyReading.filter(x=>x.id!==id);D.completed.push({...b,year:'2026',rating:0});showConf();}
+  const b=D.currentlyReading.find(x=>x.id===id);if(!b||b.paused)return;
+  const np=Math.min(b.currentPage+n,b.totalPages);recordPage(b,np);
+  if(np>=b.totalPages)finishBook(b,0);
   save();render();
 }
 function rmCand(id){D.nextCandidates=D.nextCandidates.filter(c=>c.id!==id);save();render();}
@@ -634,13 +641,13 @@ function openM(type,id){
   if(type==='updPg'){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;h=`<div class="mt">페이지 입력</div><p style="font-size:12px;color:var(--muted);margin-bottom:12px">${esc(b.title)} · ${b.currentPage}p / ${b.totalPages}p</p><label class="fd"><span class="fl2">현재 페이지</span><input class="fi" type="number" id="m-pg" min="0" max="${b.totalPages}" value="${b.currentPage}"></label><div class="br"><button class="btn bp2 bs" onclick="doUpdPg('${b.id}')">저장</button></div>`;}
   else if(type==='complete'){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;h=`<div class="mt">🎉 완독!</div><p style="font-size:13px;color:var(--ink2)"><strong>${esc(b.title)}</strong></p><div class="sr">${[1,2,3,4,5].map(n=>`<span class="sp" onclick="doDone('${b.id}',${n})">★</span>`).join('')}</div><div class="br"><button class="btn bp2 bs" onclick="doDone('${b.id}',0)">평가 없이 완독</button></div>`;}
   else if(type==='rate'){const b=D.completed.find(x=>x.id===id);if(!b)return;h=`<div class="mt">평가</div><p style="font-size:13px;color:var(--ink2)">${esc(b.title)}</p><div class="sr">${[1,2,3,4,5].map(n=>`<span class="sp ${n<=b.rating?'lit':''}" onclick="doRate('${b.id}',${n})">★</span>`).join('')}</div>`;}
-  else if(type==='addBook'){_ml='ko';_mc='humanities';h=`<div class="mt">새 책 추가</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a"></label><label class="fd"><span class="fl2">총 페이지</span><input class="fi" type="number" id="m-p"></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button class="on" id="ml-ko" onclick="tgL('ko')">🇰🇷 한국어</button><button id="ml-en" onclick="tgL('en')">🇬🇧 English</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k==='humanities'?'on':''}" onclick="tgC('${k}')">${v.emoji} ${v.short}</button>`).join('')}</div></div><div class="br"><button class="btn bp2 bs" onclick="doAddBk()">추가</button></div>`;}
+  else if(type==='addBook'){_ml='ko';_mc='humanities';h=`<div class="mt">새 책 추가</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a"></label><label class="fd"><span class="fl2">총 페이지</span><input class="fi" type="number" id="m-p"></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button class="on" id="ml-ko" onclick="tgL('ko')">🇰🇷 한국어</button><button id="ml-en" onclick="tgL('en')">🇬🇧 English</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k==='humanities'?'on':''}" onclick="tgC('${k}')">${v.emoji} ${v.short}</button>`).join('')}</div></div>${isbnField(null)}<div class="br"><button class="btn bp2 bs" onclick="doAddBk()">추가</button></div>`;}
   else if(type==='startCand'){const c=D.nextCandidates.find(x=>x.id===id);if(!c)return;h=`<div class="mt">읽기 시작</div><p style="font-family:var(--serif);font-size:15px;font-weight:600">${esc(c.title)}</p><p style="font-size:12px;color:var(--muted);margin-bottom:14px">${esc(c.author||'')}</p><label class="fd"><span class="fl2">총 페이지</span><input class="fi" type="number" id="m-cp"></label><div class="br"><button class="btn bp2 bs" onclick="doStartC('${c.id}')">시작</button></div>`;}
-  else if(type==='addCand'){_ml='ko';_mc='humanities';h=`<div class="mt">후보 추가</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a"></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button class="on" id="ml-ko" onclick="tgL('ko')">🇰🇷 한국어</button><button id="ml-en" onclick="tgL('en')">🇬🇧 English</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k==='humanities'?'on':''}" onclick="tgC('${k}')">${v.emoji}</button>`).join('')}</div></div><div class="br"><button class="btn bp2 bs" onclick="doAddC()">추가</button></div>`;}
+  else if(type==='addCand'){_ml='ko';_mc='humanities';h=`<div class="mt">후보 추가</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a"></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button class="on" id="ml-ko" onclick="tgL('ko')">🇰🇷 한국어</button><button id="ml-en" onclick="tgL('en')">🇬🇧 English</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k==='humanities'?'on':''}" onclick="tgC('${k}')">${v.emoji}</button>`).join('')}</div></div>${isbnField(null)}<div class="br"><button class="btn bp2 bs" onclick="doAddC()">추가</button></div>`;}
   else if(type==='note'){const b=allBooks().find(x=>x.id===id);h=`<div class="mt">📝 ${b?esc(b.title):''}</div><label class="fd"><textarea class="fi" id="m-n" placeholder="메모...">${esc((D.notes||{})[id]||'')}</textarea></label><div class="br"><button class="btn bp2 bs" onclick="doNote('${id}')">저장</button></div>`;}
-  else if(type==='editCur'){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;_ml=b.language;_mc=b.category;h=`<div class="mt">✏️ 수정</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t" value="${esc(b.title)}"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a" value="${esc(b.author)}"></label><label class="fd"><span class="fl2">총 페이지</span><input class="fi" type="number" id="m-p" value="${b.totalPages}"></label><label class="fd"><span class="fl2">현재 페이지</span><input class="fi" type="number" id="m-cp2" value="${b.currentPage}"></label><label class="fd"><span class="fl2">시작일</span><input class="fi" type="date" id="m-sd" value="${b.startDate||''}"></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button id="ml-ko" class="${b.language==='ko'?'on':''}" onclick="tgL('ko')">🇰🇷</button><button id="ml-en" class="${b.language==='en'?'on':''}" onclick="tgL('en')">🇬🇧</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k===b.category?'on':''}" onclick="tgC('${k}')">${v.emoji} ${v.short}</button>`).join('')}</div></div><div class="br"><button class="btn bd2 bs" onclick="doDelBk('${b.id}','cur')">삭제</button><button class="btn bp2 bs" onclick="doEditCur('${b.id}')">저장</button></div>`;}
-  else if(type==='editDone'){const b=D.completed.find(x=>x.id===id);if(!b)return;_ml=b.language;_mc=b.category;_er=b.rating||0;h=`<div class="mt">✏️ 완독 책 수정</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t" value="${esc(b.title)}"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a" value="${esc(b.author)}"></label><label class="fd"><span class="fl2">총 페이지</span><input class="fi" type="number" id="m-p" value="${b.totalPages||''}"></label><label class="fd"><span class="fl2">완독 연도</span><select class="fi" id="m-y"><option value="pre2025" ${b.year==='pre2025'?'selected':''}>2022-2024</option><option value="2025" ${b.year==='2025'?'selected':''}>2025</option><option value="2026" ${b.year==='2026'?'selected':''}>2026</option></select></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button id="ml-ko" class="${b.language==='ko'?'on':''}" onclick="tgL('ko')">🇰🇷</button><button id="ml-en" class="${b.language==='en'?'on':''}" onclick="tgL('en')">🇬🇧</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k===b.category?'on':''}" onclick="tgC('${k}')">${v.emoji} ${v.short}</button>`).join('')}</div></div><div class="fd"><span class="fl2">평점</span><div class="sr" style="justify-content:flex-start;margin:4px 0">${[1,2,3,4,5].map(n=>`<span class="sp ${n<=_er?'lit':''}" onclick="tgStar(${n})" id="ms-${n}" style="font-size:22px">★</span>`).join('')}<span style="font-size:13px;color:var(--muted);margin-left:8px;cursor:pointer" onclick="tgStar(0)">초기화</span></div></div><div class="br"><button class="btn bd2 bs" onclick="doDelBk('${b.id}','done')">삭제</button><button class="btn bo bs" onclick="doMove('${b.id}')">읽는 중으로</button><button class="btn bp2 bs" onclick="doEditDone('${b.id}')">저장</button></div>`;}
-  else if(type==='editCand'){const c=D.nextCandidates.find(x=>x.id===id);if(!c)return;_ml=c.language;_mc=c.category;h=`<div class="mt">✏️ 후보 수정</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t" value="${esc(c.title)}"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a" value="${esc(c.author||'')}"></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button id="ml-ko" class="${c.language==='ko'?'on':''}" onclick="tgL('ko')">🇰🇷</button><button id="ml-en" class="${c.language==='en'?'on':''}" onclick="tgL('en')">🇬🇧</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k===c.category?'on':''}" onclick="tgC('${k}')">${v.emoji}</button>`).join('')}</div></div><div class="br"><button class="btn bd2 bs" onclick="doDelBk('${c.id}','cand')">삭제</button><button class="btn bp2 bs" onclick="doEditCand('${c.id}')">저장</button></div>`;}
+  else if(type==='editCur'){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;_ml=b.language;_mc=b.category;h=`<div class="mt">✏️ 수정</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t" value="${esc(b.title)}"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a" value="${esc(b.author)}"></label><label class="fd"><span class="fl2">총 페이지</span><input class="fi" type="number" id="m-p" value="${b.totalPages}"></label><label class="fd"><span class="fl2">현재 페이지</span><input class="fi" type="number" id="m-cp2" value="${b.currentPage}"></label><label class="fd"><span class="fl2">시작일</span><input class="fi" type="date" id="m-sd" value="${b.startDate||''}"></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button id="ml-ko" class="${b.language==='ko'?'on':''}" onclick="tgL('ko')">🇰🇷</button><button id="ml-en" class="${b.language==='en'?'on':''}" onclick="tgL('en')">🇬🇧</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k===b.category?'on':''}" onclick="tgC('${k}')">${v.emoji} ${v.short}</button>`).join('')}</div></div>${isbnField(b)}<div class="fd"><button class="btn bo bs" onclick="openM('links','${b.id}')">관련 도서 연결</button></div><div class="br"><button class="btn bd2 bs" onclick="doDelBk('${b.id}','cur')">삭제</button><button class="btn bp2 bs" onclick="doEditCur('${b.id}')">저장</button></div>`;}
+  else if(type==='editDone'){const b=D.completed.find(x=>x.id===id);if(!b)return;_ml=b.language;_mc=b.category;_er=b.rating||0;h=`<div class="mt">✏️ 완독 책 수정</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t" value="${esc(b.title)}"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a" value="${esc(b.author)}"></label><label class="fd"><span class="fl2">총 페이지</span><input class="fi" type="number" id="m-p" value="${b.totalPages||''}"></label><label class="fd"><span class="fl2">완독 연도</span><select class="fi" id="m-y">${completedYears().map(y=>`<option value="${y}" ${b.year===y?'selected':''}>${yearLabel(y)}</option>`).join('')}</select></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button id="ml-ko" class="${b.language==='ko'?'on':''}" onclick="tgL('ko')">🇰🇷</button><button id="ml-en" class="${b.language==='en'?'on':''}" onclick="tgL('en')">🇬🇧</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k===b.category?'on':''}" onclick="tgC('${k}')">${v.emoji} ${v.short}</button>`).join('')}</div></div><div class="fd"><span class="fl2">평점</span><div class="sr" style="justify-content:flex-start;margin:4px 0">${[1,2,3,4,5].map(n=>`<span class="sp ${n<=_er?'lit':''}" onclick="tgStar(${n})" id="ms-${n}" style="font-size:22px">★</span>`).join('')}<span style="font-size:13px;color:var(--muted);margin-left:8px;cursor:pointer" onclick="tgStar(0)">초기화</span></div></div>${isbnField(b)}<div class="fd"><button class="btn bo bs" onclick="openM('links','${b.id}')">관련 도서 연결</button></div><div class="br"><button class="btn bd2 bs" onclick="doDelBk('${b.id}','done')">삭제</button><button class="btn bo bs" onclick="reread('${b.id}')">재독 시작</button><button class="btn bp2 bs" onclick="doEditDone('${b.id}')">저장</button></div>`;}
+  else if(type==='editCand'){const c=D.nextCandidates.find(x=>x.id===id);if(!c)return;_ml=c.language;_mc=c.category;h=`<div class="mt">✏️ 후보 수정</div><label class="fd"><span class="fl2">제목</span><input class="fi" id="m-t" value="${esc(c.title)}"></label><label class="fd"><span class="fl2">저자</span><input class="fi" id="m-a" value="${esc(c.author||'')}"></label><div class="fd"><span class="fl2">언어</span><div class="lb"><button id="ml-ko" class="${c.language==='ko'?'on':''}" onclick="tgL('ko')">🇰🇷</button><button id="ml-en" class="${c.language==='en'?'on':''}" onclick="tgL('en')">🇬🇧</button></div></div><div class="fd"><span class="fl2">분야</span><div class="cb2">${Object.entries(CATS).map(([k,v])=>`<button id="mc-${k}" class="${k===c.category?'on':''}" onclick="tgC('${k}')">${v.emoji}</button>`).join('')}</div></div>${isbnField(c)}<div class="fd"><button class="btn bo bs" onclick="openM('links','${c.id}')">관련 도서 연결</button></div><div class="br"><button class="btn bd2 bs" onclick="doDelBk('${c.id}','cand')">삭제</button><button class="btn bp2 bs" onclick="doEditCand('${c.id}')">저장</button></div>`;}
   // ── IDEA modals ──
   else if(type==='addIdea'){
     const b=id?allBooks().find(x=>x.id===id):null;
@@ -661,9 +668,12 @@ function openM(type,id){
     h+=`<div class="br"><button class="btn bp2 bs" onclick="doEditIdea('${idea.id}')">저장</button></div>`;
     setTimeout(()=>{if(document.getElementById('m-ibk'))document.getElementById('m-ibk').value=idea.bookId||'';},50);
   }
+  else if(type==='links'){h=linkForm(id);}
+  else if(type==='report'){h=`<div class="mt">독서 분석 텍스트</div><p class="mini-caption">아래 내용을 복사해서 ChatGPT에 붙여넣으세요.</p><textarea class="fi" readonly rows="12" onclick="this.select()">${esc(promptReport())}</textarea>`;}
   else if(type==='settings'){
     h=`<div class="mt">⚙️ 설정</div>`;
     h+=`<div style="display:flex;flex-direction:column;gap:10px">`;
+    h+=`<label class="fd"><span class="fl2">연간 완독 목표 (권)</span><input id="m-goal" class="fi" type="number" min="1" max="999" value="${D.yearGoal}"></label><button class="btn bo" onclick="setGoal()">목표 저장</button><button class="btn bo" onclick="copyReport()">AI 독서 분석용 텍스트 복사</button>`;
     h+=`<button class="btn bo" style="width:100%;text-align:left;padding:12px 16px" onclick="closeM();setTimeout(function(){openM('catMgr','')},100)">🏷 카테고리 관리</button>`;
     h+=`<button class="btn bo" style="width:100%;text-align:left;padding:12px 16px" onclick="doBackup();closeM()">📥 데이터 백업 (JSON 다운로드)</button>`;
     h+=`<button class="btn bo" style="width:100%;text-align:left;padding:12px 16px" onclick="doRestore()">📤 데이터 복원 (JSON 업로드)</button>`;
@@ -732,16 +742,16 @@ function tgL(l){_ml=l;document.querySelectorAll('.lb button').forEach(function(b
 function tgC(c){_mc=c;document.querySelectorAll('.cb2 button').forEach(function(b){b.classList.remove('on')});var e=gel('mc-'+c);if(e)e.classList.add('on');}
 function tgStar(n){_er=n;for(var i=1;i<=5;i++){var e=gel('ms-'+i);if(e){if(i<=n)e.classList.add('lit');else e.classList.remove('lit');}}}
 
-function doUpdPg(id){const v=parseInt(gv('m-pg'));if(isNaN(v))return;const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;const np=Math.max(0,Math.min(v,b.totalPages));D.readingLog=[{id:uid(),bookId:id,bookTitle:b.title,pages:np-b.currentPage,date:td(),totalAfter:np},...D.readingLog].slice(0,300);b.currentPage=np;if(np>=b.totalPages){D.currentlyReading=D.currentlyReading.filter(x=>x.id!==id);D.completed.push({...b,year:'2026',rating:0});showConf();}save();closeM();render();}
-function doDone(id,r){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;D.currentlyReading=D.currentlyReading.filter(x=>x.id!==id);D.completed.push({...b,year:'2026',rating:r});showConf();save();closeM();render();}
+function doUpdPg(id){const v=parseInt(gv('m-pg'));if(isNaN(v))return;const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;const np=Math.max(0,Math.min(v,b.totalPages));recordPage(b,np);if(np>=b.totalPages)finishBook(b,0);save();closeM();render();}
+function doDone(id,r){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;finishBook(b,r);save();closeM();render();}
 function doRate(id,r){const b=D.completed.find(x=>x.id===id);if(!b)return;b.rating=r;save();closeM();render();}
-function doAddBk(){const t=gvt('m-t'),a=gvt('m-a'),p=parseInt(gv('m-p'));if(!t||!p)return;D.currentlyReading.push({id:uid(),title:t,author:a,totalPages:p,currentPage:0,startDate:td(),language:_ml,category:_mc});save();closeM();render();}
-function doStartC(id){const c=D.nextCandidates.find(x=>x.id===id);if(!c)return;const p=parseInt(gv('m-cp'));if(!p)return;D.currentlyReading.push({id:uid(),title:c.title,author:c.author||'',totalPages:p,currentPage:0,startDate:td(),language:c.language,category:c.category});D.nextCandidates=D.nextCandidates.filter(x=>x.id!==id);save();closeM();render();}
-function doAddC(){const t=gvt('m-t'),a=gvt('m-a');if(!t)return;D.nextCandidates.push({id:uid(),title:t,author:a,language:_ml,category:_mc});save();closeM();render();}
+function doAddBk(){const t=gvt('m-t'),a=gvt('m-a'),p=parseInt(gv('m-p'));if(!t||!p||p<1)return;const b={id:uid(),title:t,author:a,totalPages:p,currentPage:0,startDate:td(),language:_ml,category:_mc};if(!readISBN(b))return;D.currentlyReading.push(b);save();closeM();render();}
+function doStartC(id){const c=D.nextCandidates.find(x=>x.id===id);if(!c)return;const p=parseInt(gv('m-cp'));if(!p||p<1)return;D.currentlyReading.push({id:uid(),title:c.title,author:c.author||'',totalPages:p,currentPage:0,startDate:td(),language:c.language,category:c.category,...(c.isbn?{isbn:c.isbn}:{})});D.nextCandidates=D.nextCandidates.filter(x=>x.id!==id);save();closeM();render();}
+function doAddC(){const t=gvt('m-t'),a=gvt('m-a');if(!t)return;const b={id:uid(),title:t,author:a,language:_ml,category:_mc};if(!readISBN(b))return;D.nextCandidates.push(b);save();closeM();render();}
 function doNote(id){const t=gv('m-n');if(!D.notes)D.notes={};D.notes[id]=t;save();closeM();render();}
-function doEditCur(id){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;const t=gvt('m-t'),a=gvt('m-a'),p=parseInt(gv('m-p')),cp=parseInt(gv('m-cp2')),sd=gv('m-sd');if(!t||!p)return;b.title=t;b.author=a;b.totalPages=p;b.currentPage=Math.max(0,Math.min(isNaN(cp)?b.currentPage:cp,p));b.startDate=sd||b.startDate;b.language=_ml;b.category=_mc;save();closeM();render();}
-function doEditDone(id){const b=D.completed.find(x=>x.id===id);if(!b)return;const t=gvt('m-t'),a=gvt('m-a'),y=gv('m-y'),p=parseInt(gv('m-p'));if(!t)return;b.title=t;b.author=a;b.year=y||b.year;if(p)b.totalPages=p;b.language=_ml;b.category=_mc;b.rating=_er;save();closeM();render();}
-function doEditCand(id){const c=D.nextCandidates.find(x=>x.id===id);if(!c)return;const t=gvt('m-t'),a=gvt('m-a');if(!t)return;c.title=t;c.author=a;c.language=_ml;c.category=_mc;save();closeM();render();}
+function doEditCur(id){const b=D.currentlyReading.find(x=>x.id===id);if(!b)return;const t=gvt('m-t'),a=gvt('m-a'),p=parseInt(gv('m-p')),cp=parseInt(gv('m-cp2')),sd=gv('m-sd');if(!t||!p||p<1||!readISBN(b))return;b.title=t;b.author=a;b.totalPages=p;b.currentPage=Math.max(0,Math.min(isNaN(cp)?b.currentPage:cp,p));b.startDate=sd||b.startDate;b.language=_ml;b.category=_mc;save();closeM();render();}
+function doEditDone(id){const b=D.completed.find(x=>x.id===id);if(!b)return;const t=gvt('m-t'),a=gvt('m-a'),y=gv('m-y'),p=parseInt(gv('m-p'));if(!t||!readISBN(b))return;b.title=t;b.author=a;if(y&&y!==b.year){b.year=y;delete b.completedDate;}if(p>0)b.totalPages=p;b.language=_ml;b.category=_mc;b.rating=_er;save();closeM();render();}
+function doEditCand(id){const c=D.nextCandidates.find(x=>x.id===id);if(!c)return;const t=gvt('m-t'),a=gvt('m-a');if(!t||!readISBN(c))return;c.title=t;c.author=a;c.language=_ml;c.category=_mc;save();closeM();render();}
 function doDelBk(id,list){if(!confirm('삭제할까요?'))return;if(list==='cur')D.currentlyReading=D.currentlyReading.filter(x=>x.id!==id);else if(list==='done')D.completed=D.completed.filter(x=>x.id!==id);else D.nextCandidates=D.nextCandidates.filter(x=>x.id!==id);save();closeM();render();}
 function doMove(id){const b=D.completed.find(x=>x.id===id);if(!b||!confirm('읽는 중으로 이동?'))return;D.completed=D.completed.filter(x=>x.id!==id);D.currentlyReading.push({...b,currentPage:0,totalPages:b.totalPages||300,startDate:td()});save();closeM();render();}
 
@@ -771,10 +781,10 @@ function doEditIdea(id){
 // Print
 function showPrint(){
   const cr=D.currentlyReading,comp=D.completed,next=D.nextCandidates,ideas=D.ideas||[];
-  const c26=comp.filter(b=>b.year==='2026'),c25=comp.filter(b=>b.year==='2025'),cP=comp.filter(b=>b.year==='pre2025');
+  const y=currentYear(),c26=comp.filter(b=>b.year===y);
   let h=`<div class="po" id="po" onclick="closePrint()"><div class="pc" onclick="event.stopPropagation()">`;
   h+=`<h2>📖 Reading Tracker</h2><div class="ps2">Dr. Lee Keon-Joo · 2022~ · ${fd(td())}</div>`;
-  h+=`<div class="psec"><h3>📊 요약</h3><dl class="pst"><dt>전체 완독</dt><dd>${comp.length}권</dd><dt>읽는 중</dt><dd>${cr.length}권</dd><dt>2026 완독</dt><dd>${c26.length}/${D.yearGoal}</dd><dt>아이디어</dt><dd>${ideas.length}개</dd></dl></div>`;
+  h+=`<div class="psec"><h3>📊 요약</h3><dl class="pst"><dt>전체 완독</dt><dd>${comp.length}권</dd><dt>읽는 중</dt><dd>${cr.length}권</dd><dt>${y} 완독</dt><dd>${c26.length}/${D.yearGoal}</dd><dt>아이디어</dt><dd>${ideas.length}개</dd></dl></div>`;
   if(cr.length){h+=`<div class="psec"><h3>📖 읽는 중</h3>`;cr.forEach(b=>{h+=`<div class="pbk"><span class="pm">▸</span>${esc(b.title)} — ${esc(b.author)}<span class="pp">${pct(b.currentPage,b.totalPages)}%</span></div>`;});h+=`</div>`;}
   Object.entries(CATS).forEach(([k,v])=>{const cd=comp.filter(b=>b.category===k),rd=cr.filter(b=>b.category===k),nd=next.filter(b=>b.category===k);if(cd.length||rd.length){h+=`<div class="psec"><h3>${v.label} (${cd.length+rd.length}권)</h3>`;cd.forEach(b=>{h+=`<div class="pbk"><span class="pm">✓</span>${esc(b.title)}${b.rating?` <span style="color:#C27028;font-size:10px">${ss(b.rating)}</span>`:''}<span class="pp">${b.year==='pre2025'?'2022-2024':b.year}</span></div>`;});rd.forEach(b=>{h+=`<div class="pbk"><span class="pm" style="color:${v.color}">▸</span>${esc(b.title)}<span class="pp" style="color:${v.color}">${pct(b.currentPage,b.totalPages)}%</span></div>`;});h+=`</div>`;}});
   if(ideas.length){h+=`<div class="psec"><h3>💡 아이디어 (${ideas.length})</h3>`;[...ideas].sort((a,b)=>b.date.localeCompare(a.date)).forEach(i=>{h+=`<div class="pbk" style="flex-direction:column;align-items:flex-start;gap:2px"><div style="font-size:10px;color:var(--muted);font-family:var(--mono)">${fd(i.date)} ${i.bookTitle?'· '+esc(i.bookTitle):''}</div><div style="font-size:12px;color:var(--ink2);white-space:pre-wrap">${esc(i.text)}</div></div>`;});h+=`</div>`;}
